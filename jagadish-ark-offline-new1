@@ -1,0 +1,106 @@
+
+# ============================================================
+# GITHUB UPLOAD - STAGE 1
+# Token is not written into the repository
+# ============================================================
+
+import os, subprocess, getpass, re
+from pathlib import Path
+from urllib.parse import urlparse
+
+ROOT = Path("/content/JAGADISH_ARK_OFFLINE")
+os.chdir(ROOT)
+
+username = input("GitHub username: ").strip()
+repo_url = input("GitHub HTTPS repository URL: ").strip()
+token = getpass.getpass("GitHub Personal Access Token: ")
+
+parsed = urlparse(repo_url)
+
+if parsed.scheme != "https" or parsed.hostname != "github.com":
+    raise ValueError("Invalid GitHub HTTPS URL")
+
+if not re.fullmatch(r"[A-Za-z0-9-]+", username):
+    raise ValueError("Invalid GitHub username")
+
+if not token:
+    raise ValueError("Token is required")
+
+def git(args, env=None):
+    r = subprocess.run(
+        ["git"] + args,
+        cwd=ROOT,
+        env=env,
+        capture_output=True,
+        text=True
+    )
+    if r.returncode != 0:
+        raise RuntimeError(r.stderr or r.stdout)
+    print(r.stdout.strip())
+    return r.stdout.strip()
+
+# Ensure validation report exists
+report = ROOT / "reports/stage1_report.json"
+if not report.exists():
+    raise RuntimeError("Stage 1 report missing")
+
+git(["init"])
+git(["branch", "-M", "main"])
+git(["config", "user.name", "Jagadish Ark Builder"])
+git([
+    "config", "user.email",
+    username + "@users.noreply.github.com"
+])
+
+git(["add", "."])
+
+# Check that there is something to commit
+status = subprocess.run(
+    ["git", "diff", "--cached", "--quiet"],
+    cwd=ROOT
+)
+
+if status.returncode == 0:
+    print("No new files to commit.")
+else:
+    git(["commit", "-m", "Stage 1: Initial project setup"])
+
+# Set remote
+remotes = subprocess.run(
+    ["git", "remote"],
+    cwd=ROOT, capture_output=True, text=True
+).stdout.split()
+
+if "origin" in remotes:
+    git(["remote", "set-url", "origin", repo_url])
+else:
+    git(["remote", "add", "origin", repo_url])
+
+# Temporary Git askpass helper
+askpass = Path("/content/ark_stage1_askpass.sh")
+askpass.write_text(
+    '#!/bin/sh\n'
+    'case "$1" in\n'
+    '  *Username*) printf "%s\\n" "$ARK_GH_USER" ;;\n'
+    '  *Password*) printf "%s\\n" "$ARK_GH_TOKEN" ;;\n'
+    '  *) exit 1 ;;\n'
+    'esac\n'
+)
+askpass.chmod(0o700)
+
+env = os.environ.copy()
+env["GIT_ASKPASS"] = str(askpass)
+env["GIT_TERMINAL_PROMPT"] = "0"
+env["ARK_GH_USER"] = username
+env["ARK_GH_TOKEN"] = token
+
+try:
+    git(["push", "-u", "origin", "main"], env=env)
+finally:
+    askpass.unlink(missing_ok=True)
+    env.pop("ARK_GH_TOKEN", None)
+    token = None
+
+print("\nGITHUB PUSH COMMAND COMPLETED")
+print("Verify the repository on GitHub.")
+
